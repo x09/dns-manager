@@ -1,5 +1,5 @@
 Name:          dns-manager
-Version:       4.0
+Version:       5.0
 Release:       alt1
 License:       %gpl3only
 Group:         System/Configuration/Other
@@ -10,6 +10,7 @@ Summary:       Graphical DNS management utility for Samba AD
 Url:           https://github.com/x09/dns-manager
 
 BuildRequires: 	rpm-build-licenses
+BuildRequires: 	rpm-build-python3
 
 Requires: 	python3-modules-tkinter
 Requires:	python3-module-samba
@@ -101,6 +102,9 @@ chmod 755 %buildroot/%_bindir/dns-manager-tui
 %_bindir/dns-manager-tui
 
 %changelog
+* Thu Dec 24 2026 Evgenii Sozonov <arzdez@altlinux.org> 5.0-alt1
+- New version
+
 * Tue Jul 28 2026 Anton Shevtsov <shevtsov.anton@gmail.com> 4.0-alt1
 - Added TUI (Text User Interface) version
 - Split the project into three separate RPM packages
