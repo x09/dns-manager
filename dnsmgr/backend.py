@@ -11,6 +11,7 @@ _sites, _tcp, _udp, DomainDnsZones, ForestDnsZones и т.д. раскрываю�
 """
 
 import ipaddress
+import json
 import os
 import re
 
@@ -254,6 +255,43 @@ def _validate_int(value, what, lo=0, hi=65535):
     return n
 
 
+def format_txt(parts):
+    """Обратимое представление TXT-фрагментов для просмотра и правки."""
+    return " ".join(json.dumps(part, ensure_ascii=False) for part in parts)
+
+
+def parse_txt(text):
+    """Простой текст либо последовательность строк в двойных кавычках."""
+    if text.lstrip().startswith('"'):
+        remaining = text.strip()
+        parts = []
+        decoder = json.JSONDecoder()
+        while remaining:
+            if not remaining.startswith('"'):
+                raise DnsBackendError(_("err.txt_syntax"))
+            try:
+                part, end = decoder.raw_decode(remaining)
+            except ValueError:
+                raise DnsBackendError(_("err.txt_syntax")) from None
+            parts.append(part)
+            tail = remaining[end:]
+            if tail and not tail[0].isspace():
+                raise DnsBackendError(_("err.txt_syntax"))
+            remaining = tail.lstrip()
+    else:
+        parts = [text]
+    if not any(parts):
+        raise DnsBackendError(_("err.txt_empty"))
+    for part in parts:
+        try:
+            length = len(part.encode("utf-8"))
+        except UnicodeError:
+            raise DnsBackendError(_("err.txt_syntax")) from None
+        if length > 255:
+            raise DnsBackendError(_("err.txt_too_long"))
+    return parts
+
+
 def build_record(rtype, fields, ttl):
     """
     Создаёт объект DNS_RPC_RECORD по типу и полям из диалога.
@@ -292,14 +330,15 @@ def build_record(rtype, fields, ttl):
             weight=_validate_int(fields["weight"], _("field.weight")),
             ttl=ttl)
     if rtype == "TXT":
-        text = fields["text"]
-        if '"' in text:
-            parts = re.findall(r'"([^"]*)"', text) or [text]
-        else:
-            parts = [text]
-        if not any(parts):
-            raise DnsBackendError(_("err.txt_empty"))
-        return TXTRecord(parts, ttl=ttl)
+        parts = parse_txt(fields["text"])
+        try:
+            record = TXTRecord(parts, ttl=ttl)
+            # Длина DNS character-string задаётся в байтах, не символах.
+            for name, part in zip(record.data.str, parts):
+                name.len = len(part.encode("utf-8"))
+            return record
+        except (OverflowError, ValueError):
+            raise DnsBackendError(_("err.txt_too_long")) from None
     raise DnsBackendError(_("err.rtype_unsupported") % rtype)
 
 
@@ -316,7 +355,7 @@ def record_display_data(rec):
         return "[%d][%d][%d] %s" % (
             d.wPriority, d.wWeight, d.wPort, d.nameTarget.str)
     if t == dnsp.DNS_TYPE_TXT:
-        return " ".join('"%s"' % s.str for s in d.str)
+        return format_txt(s.str for s in d.str)
     if t == dnsp.DNS_TYPE_SOA:
         return (_("data.soa") %
                 (d.dwSerialNo, d.NamePrimaryServer.str,
@@ -339,7 +378,7 @@ def record_fields(rec):
         return {"priority": d.wPriority, "weight": d.wWeight,
                 "port": d.wPort, "target": d.nameTarget.str}
     if t == dnsp.DNS_TYPE_TXT:
-        return {"text": " ".join('"%s"' % s.str for s in d.str)}
+        return {"text": format_txt(s.str for s in d.str)}
     return {}
 
 
@@ -708,18 +747,25 @@ class DnsBackend:
         stack = [""]  # пути узлов относительно зоны; '' — корень
         while stack:
             path = stack.pop(0)
-            if path in seen:
+            path_key = path.rstrip(".").lower()
+            if path_key in seen:
                 continue
-            seen.add(path)
+            seen.add(path_key)
             node = self.get_node(zone_name, path)
+            child_paths = {f["path"].rstrip(".").lower()
+                           for f in node["folders"]}
             for r in node["records"]:
+                # EnumRecords возвращает и записи непосредственных потомков.
+                # Записи папок забираем при обходе самих папок, только один раз.
+                if r["full_name"].rstrip(".").lower() in child_paths:
+                    continue
                 # В корне зоны имя '@' сохраняем; в подпапке — полный путь.
                 item = dict(r)
                 item["export_name"] = r["full_name"] or "@"
                 result.append(item)
             # Подпапки обойти после записей текущего узла.
             children = [f["path"] for f in node["folders"]
-                        if f["path"] not in seen]
+                        if f["path"].rstrip(".").lower() not in seen]
             stack = children + stack
         return result
 

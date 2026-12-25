@@ -12,7 +12,7 @@ def has_ticket():
             ["klist", "-s"], timeout=4,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return r.returncode == 0
-    except (FileNotFoundError, OSError):
+    except (OSError, subprocess.TimeoutExpired):
         return False
 
 

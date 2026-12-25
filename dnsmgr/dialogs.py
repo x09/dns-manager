@@ -24,9 +24,10 @@ class ModalDialog(tk.Toplevel):
         self.ok_btn = ttk.Button(btns, text=_("btn.ok"), width=12,
                                  command=self._on_ok, default="active")
         self.ok_btn.grid(row=0, column=0, padx=(0, 6))
-        ttk.Button(btns, text=_("btn.cancel"), width=12,
-                   command=self._on_cancel).grid(row=0, column=1)
-        self.bind("<Return>", lambda e: self._on_ok())
+        self.cancel_btn = ttk.Button(btns, text=_("btn.cancel"), width=12,
+                                     command=self._on_cancel)
+        self.cancel_btn.grid(row=0, column=1)
+        self.bind("<Return>", self._on_return)
         self.bind("<Escape>", lambda e: self._on_cancel())
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
         self.build_body(self.body)
@@ -44,6 +45,13 @@ class ModalDialog(tk.Toplevel):
     def build_body(self, master): raise NotImplementedError
     def validate(self): raise NotImplementedError
     def focus_first(self): self.body.focus_set()
+
+    def _on_return(self, _event=None):
+        if self.focus_get() == self.cancel_btn:
+            self._on_cancel()
+        else:
+            self._on_ok()
+        return "break"
 
     def _on_ok(self):
         try:
@@ -411,7 +419,8 @@ class RecordDialog(ModalDialog):
 
     def validate(self):
         rtype = self.type_var.get()
-        vals = {k: v.get().strip() for k, v in self._field_vars.items()}
+        vals = {k: v.get() if k == "text" else v.get().strip()
+                for k, v in self._field_vars.items()}
         if rtype == "SRV" and not self.record:
             service = vals.pop("service", "")
             protocol = vals.pop("protocol", "")
@@ -490,9 +499,17 @@ class DeleteConfirmDialog(ModalDialog):
             row=3, column=0, sticky="w", **PAD)
         # Кнопка по умолчанию — Отмена (безопаснее при пакетном удалении).
         self.ok_btn.configure(default="normal")
+        self.cancel_btn.configure(default="active")
 
     def focus_first(self):
-        self.ok_btn.focus_set()
+        self.cancel_btn.focus_set()
+
+    def _on_return(self, _event=None):
+        if self.focus_get() == self.ok_btn:
+            self._on_ok()
+        else:
+            self._on_cancel()
+        return "break"
 
     def validate(self):
         return True

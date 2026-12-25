@@ -4,6 +4,15 @@ msgstr "Project-Id-Version: dns-manager 3.4\nLanguage: en\nMIME-Version: 1.0\nCo
 msgid "about.site"
 msgstr "Project website:"
 
+msgid "err.txt_syntax"
+msgstr "Enter plain text or space-separated double-quoted strings. Escape quotes and backslashes with a backslash inside quoted strings."
+
+msgid "err.txt_too_long"
+msgstr "Each TXT string must contain at most 255 UTF-8 bytes. Split longer text into several quoted strings."
+
+msgid "msg.export_overwrite"
+msgstr "The file already exists:\n%s\nReplace its contents?"
+
 msgid "app.title"
 msgstr "DNS Manager — Samba DC"
 

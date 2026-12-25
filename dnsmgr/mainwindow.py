@@ -46,6 +46,7 @@ class MainWindow:
         self.active = None         # адрес активного (выбранного) сервера
         self._task_queue = queue.Queue()
         self._busy = False
+        self._pending_tree_select = False
         self._sort_state = {}
 
         root.title(APP_TITLE())
@@ -258,6 +259,9 @@ class MainWindow:
             self._update_status()
         elif on_done:
             on_done(result)
+        if self._pending_tree_select:
+            self._pending_tree_select = False
+            self._on_tree_select()
 
     def _set_busy(self, busy, status=None):
         self._busy = busy
@@ -336,6 +340,8 @@ class MainWindow:
             self.tree.see(iid)
 
     def action_disconnect(self):
+        if self._busy:
+            return
         addr = self.active
         if not addr or addr not in self.servers:
             messagebox.showinfo(_("title.disconnect"),
@@ -366,11 +372,12 @@ class MainWindow:
             return
         addr = self.active
         zone = st.zone
+        path = st.path
         be = st.backend
 
         def work():
             zones = be.list_zones()
-            node = be.get_node(zone, "") if zone and zone in zones[0] + zones[1] else None
+            node = be.get_node(zone, path) if zone and zone in zones[0] + zones[1] else None
             return zones, node
 
         def done(result):
@@ -379,9 +386,10 @@ class MainWindow:
                 return
             st.forward, st.reverse = zones
             self._refresh_zone_nodes(addr)
-            if node is not None and st.zone == zone:
-                st.path = ""
-                self._apply_node(addr, zone, "", node)
+            if node is not None and (st.zone, st.path) == (zone, path):
+                self._apply_node(addr, zone, path, node)
+            elif node is None and st.zone == zone:
+                self._clear_records(st)
             self._update_status()
 
         self.run_async(work, done, _("status.refreshing"))
@@ -404,6 +412,8 @@ class MainWindow:
                     self.tree.delete(cid)
 
     def action_new_zone(self):
+        if self._busy:
+            return
         st = self._active_state()
         if st is None:
             self._need_server()
@@ -438,6 +448,8 @@ class MainWindow:
         self.run_async(work, done, _("status.creating_zone") % zone)
 
     def action_delete_zone(self):
+        if self._busy:
+            return
         st = self._active_state()
         sel = self.tree.selection()
         info = self._parse_iid(sel[0]) if sel else None
@@ -461,7 +473,7 @@ class MainWindow:
             if addr not in self.servers:
                 return
             st.forward, st.reverse = zones
-            st.zone, st.path = None, ""
+            self._clear_records(st)
             self._refresh_zone_nodes(addr)
             self.records.delete(*self.records.get_children())
             self._select_server(addr)
@@ -472,6 +484,11 @@ class MainWindow:
     # ==================================================================
     # Узлы (папки) и записи
     # ==================================================================
+    def _clear_records(self, st):
+        st.zone, st.path = None, ""
+        st.records, st.folders = [], []
+        self._fill_records_pane()
+
     def _load_node(self, addr, zone, path):
         be = self.servers[addr].backend
 
@@ -480,7 +497,12 @@ class MainWindow:
 
         def done(node):
             st = self.servers.get(addr)
-            if st and (st.zone, st.path) == (zone, path):
+            sel = self.tree.selection()
+            info = self._parse_iid(sel[0]) if sel else None
+            if (st and self.active == addr and info and
+                    (info["server"], info["zone"], info["path"]) ==
+                    (addr, zone, path)):
+                st.zone, st.path = zone, path
                 self._apply_node(addr, zone, path, node)
         where = "%s/%s" % (zone, path) if path else zone
         self.run_async(work, done, _("status.loading_where") % where)
@@ -545,6 +567,8 @@ class MainWindow:
         self._fill_records_pane()
 
     def action_new_record(self):
+        if self._busy:
+            return
         st = self._active_state()
         if st is None:
             self._need_server()
@@ -585,6 +609,8 @@ class MainWindow:
         self.run_async(work, done, _("status.creating_record"))
 
     def action_edit_record(self):
+        if self._busy:
+            return
         st = self._active_state()
         rec = self._selected_record()
         if st is None or rec is None:
@@ -640,6 +666,8 @@ class MainWindow:
         return records, skipped
 
     def action_delete_record(self):
+        if self._busy:
+            return
         st = self._active_state()
         if st is None:
             return
@@ -772,6 +800,11 @@ class MainWindow:
     # Выбор в дереве
     # ==================================================================
     def _on_tree_select(self, _event=None):
+        if self._busy:
+            # Выбор в дереве разрешён во время RPC, но обрабатывается после
+            # завершения запроса: active и показанные записи не расходятся.
+            self._pending_tree_select = True
+            return
         sel = self.tree.selection()
         info = self._parse_iid(sel[0]) if sel else None
         if info is None:
@@ -784,14 +817,15 @@ class MainWindow:
             self._update_actions()
             return
         if info["kind"] in ("server", "group"):
-            st.zone, st.path = None, ""
-            self.records.delete(*self.records.get_children())
+            self._clear_records(st)
             self._update_status()
         elif info["kind"] in ("zone", "node"):
             zone, path = info["zone"], info["path"]
-            if (zone, path) != (st.zone, st.path) and not self._busy:
-                st.zone, st.path = zone, path
+            if (zone, path) != (st.zone, st.path):
+                self._clear_records(st)
                 self._load_node(addr, zone, path)
+            else:
+                self._fill_records_pane()
         self._update_actions()
 
     def _on_tree_open(self, _event=None):
@@ -929,7 +963,10 @@ class MainWindow:
         info = self._parse_iid(sel[0]) if sel else None
         has_server = st is not None and not busy
         zone_sel = has_server and info is not None and info["kind"] == "zone"
-        node_sel = has_server and info is not None and info["kind"] in ("zone", "node")
+        node_sel = (has_server and info is not None and
+                    info["kind"] in ("zone", "node") and
+                    (self.active, st.zone, st.path) ==
+                    (info["server"], info["zone"], info["path"]))
         server_sel = has_server and info is not None and info["kind"] == "server"
         rec_sel = self.records.selection()
         # Записи в выборе (без папок).

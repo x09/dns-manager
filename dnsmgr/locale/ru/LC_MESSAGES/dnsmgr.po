@@ -4,6 +4,15 @@ msgstr "Project-Id-Version: dns-manager 3.4\nLanguage: ru\nMIME-Version: 1.0\nCo
 msgid "about.site"
 msgstr "Сайт проекта:"
 
+msgid "err.txt_syntax"
+msgstr "Введите простой текст или строки в двойных кавычках через пробел. Внутри кавычек экранируйте кавычки и обратную косую черту обратной косой чертой."
+
+msgid "err.txt_too_long"
+msgstr "Каждая строка TXT должна занимать не более 255 байт UTF-8. Разделите длинный текст на несколько строк в кавычках."
+
+msgid "msg.export_overwrite"
+msgstr "Файл уже существует:\n%s\nЗаменить его содержимое?"
+
 msgid "app.title"
 msgstr "Диспетчер DNS — Samba DC"
 

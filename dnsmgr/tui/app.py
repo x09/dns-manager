@@ -247,11 +247,12 @@ class App:
         if it is None or self.busy:
             return
         info = parse_iid(it["iid"])
-        self.active = info["server"] if info["server"] in \
-            self.model.servers else self.active
         if info["kind"] in ("server", "group"):
+            self.active = info["server"]
+            self.clear_records()
             self.model.toggle(it["iid"])
             self.rebuild_tree()
+            self.update_status()
         elif info["kind"] in ("zone", "node"):
             addr, zone, path = info["server"], info["zone"], info["path"]
             # раскрытие + загрузка записей
@@ -286,6 +287,12 @@ class App:
     # ==================================================================
     # Правая панель (записи)
     # ==================================================================
+    def clear_records(self):
+        self.cur_zone, self.cur_path = None, ""
+        self.records = []
+        self.marked = set()
+        self.fill_records()
+
     def fill_records(self):
         del self.rec_walker[:]
         header = " %-26s %-6s %-30s %s" % (
@@ -344,6 +351,8 @@ class App:
     # Действия
     # ==================================================================
     def action_connect(self):
+        if self.busy:
+            return
         def done(res):
             if res is None:
                 return
@@ -367,6 +376,7 @@ class App:
                 st.forward, st.reverse = zones
                 self.model.add_server(addr, st)
                 self.active = addr
+                self.clear_records()
                 config.save_server(addr, res["username"], res["kerberos"])
                 self.rebuild_tree()
                 self.update_status()
@@ -376,6 +386,8 @@ class App:
         self.open_dialog(dlg.ConnectDialog(self, done))
 
     def action_disconnect(self):
+        if self.busy:
+            return
         it = self._tree_focused()
         info = parse_iid(it["iid"]) if it else None
         addr = info["server"] if info else self.active
@@ -391,10 +403,7 @@ class App:
             self.model.remove_server(addr)
             if self.active == addr:
                 self.active = None
-                self.cur_zone, self.cur_path = None, ""
-                self.records = []
-                self.marked = set()
-                self.fill_records()
+                self.clear_records()
             self.rebuild_tree()
             self.update_status()
 
@@ -431,22 +440,27 @@ class App:
                                    r["type_name"]))
                 self.marked = set()
                 self.fill_records()
+            else:
+                self.clear_records()
             self.rebuild_tree()
             self.update_status()
 
         self.run_async(work, done, _("status.refreshing"))
 
     def action_new_zone(self):
-        st = self.model.servers.get(self.active)
-        if st is None:
-            self.show_info(_("title.no_connection"), _("msg.need_server"))
+        if self.busy:
             return
         it = self._tree_focused()
         info = parse_iid(it["iid"]) if it else None
+        addr = info["server"] if info else self.active
+        st = self.model.servers.get(addr)
+        if st is None:
+            self.show_info(_("title.no_connection"), _("msg.need_server"))
+            return
         in_rev = bool(info and (
             (info["kind"] == "group" and it["iid"].startswith("rev|")) or
             (info["zone"] and backend.is_reverse_zone(info["zone"]))))
-        addr, be = self.active, st.backend
+        be = st.backend
 
         def done(res):
             if res is None:
@@ -472,6 +486,8 @@ class App:
             self, "reverse" if in_rev else "forward", done))
 
     def action_delete_zone(self):
+        if self.busy:
+            return
         it = self._tree_focused()
         info = parse_iid(it["iid"]) if it else None
         st = self.model.servers.get(info["server"]) if info else None
@@ -493,11 +509,8 @@ class App:
                     return
                 st.forward, st.reverse = zones
                 self.model.drop_zone_cache(addr, zone)
-                if self.cur_zone == zone:
-                    self.cur_zone, self.cur_path = None, ""
-                    self.records = []
-                    self.marked = set()
-                    self.fill_records()
+                if self.active == addr and self.cur_zone == zone:
+                    self.clear_records()
                 self.rebuild_tree()
                 self.update_status()
 
@@ -509,6 +522,8 @@ class App:
 
     # -- записи ---------------------------------------------------------
     def action_new_record(self):
+        if self.busy:
+            return
         st = self.model.servers.get(self.active)
         if st is None:
             self.show_info(_("title.no_connection"), _("msg.need_server"))
@@ -516,7 +531,7 @@ class App:
         if not self.cur_zone:
             self.show_info(_("title.new_record"), _("msg.select_zone_first"))
             return
-        zone, path = self.cur_zone, self.cur_path
+        addr, zone, path = self.active, self.cur_zone, self.cur_path
         is_rev = backend.is_reverse_zone(zone)
 
         def type_chosen(rtype):
@@ -524,18 +539,17 @@ class App:
                 return
             self.open_dialog(dlg.RecordEditDialog(
                 self, rtype, zone, is_rev, folder=path,
-                on_close=lambda res: self._do_add_record(res, st)))
+                on_close=lambda res: self._do_add_record(res, st, addr, zone, path)))
 
         self.open_dialog(dlg.RecordTypeDialog(self, is_rev, type_chosen))
 
-    def _do_add_record(self, res, st):
+    def _do_add_record(self, res, st, addr, zone, path):
         if res is None:
             return
         if "error" in res:
             self.show_error(res["error"])
             return
-        addr, zone, path, be = (self.active, self.cur_zone,
-                                self.cur_path, st.backend)
+        be = st.backend
         name = res["name"]
         try:
             if (res["rtype"] == "PTR" and backend.is_reverse_zone(zone)
@@ -574,6 +588,8 @@ class App:
         self.run_async(work, done, _("status.creating_record"))
 
     def action_edit_record(self):
+        if self.busy:
+            return
         st = self.model.servers.get(self.active)
         idx = self._record_focused()
         if st is None or idx is None:
@@ -583,7 +599,7 @@ class App:
             self.show_info(_("title.edit_record"),
                            _("msg.record_not_editable") % rec["type_name"])
             return
-        zone, path = self.cur_zone, self.cur_path
+        addr, zone, path = self.active, self.cur_zone, self.cur_path
 
         def done(res):
             if res is None:
@@ -597,7 +613,7 @@ class App:
             except backend.DnsBackendError as e:
                 self.show_error(str(e))
                 return
-            addr, be = self.active, st.backend
+            be = st.backend
 
             def work():
                 be.replace_record(zone, rec["full_name"], rec["raw"],
@@ -614,6 +630,8 @@ class App:
             folder=path, record=rec, on_close=done))
 
     def action_delete_records(self):
+        if self.busy:
+            return
         st = self.model.servers.get(self.active)
         if st is None or not self.records:
             return
@@ -670,7 +688,7 @@ class App:
     def _apply_node(self, addr, zone, path, node):
         if addr not in self.model.servers:
             return
-        if (self.cur_zone, self.cur_path) == (zone, path):
+        if (self.active, self.cur_zone, self.cur_path) == (addr, zone, path):
             self.model.set_folders(addr, zone, path, node["folders"])
             self.records = sorted(
                 node["records"],
@@ -683,30 +701,34 @@ class App:
 
     # -- экспорт ---------------------------------------------------------
     def action_export(self):
-        st = self.model.servers.get(self.active)
+        if self.busy:
+            return
+        # В левой панели экспорт относится к выделенной зоне, в правой —
+        # к загруженным записям и их серверу.
+        in_left = self.columns.focus_position == 0
+        it = self._tree_focused() if in_left else None
+        info = parse_iid(it["iid"]) if it else None
+        addr = info["server"] if info else self.active
+        zone = info["zone"] if info else self.cur_zone
+        st = self.model.servers.get(addr)
         if st is None:
             self.show_info(_("title.no_connection"), _("msg.need_server"))
             return
         # что экспортируем: помеченные записи или зону целиком
-        marked_only = bool(self.marked)
-        it = self._tree_focused()
-        info = parse_iid(it["iid"]) if it else None
-        zone = self.cur_zone or (info["zone"] if info else None)
+        marked_only = bool(self.marked) and not in_left
         if not zone:
             self.show_info(_("title.export"), _("msg.select_zone_first"))
             return
         default = os.path.join(os.path.expanduser("~"), "%s.csv" % zone)
         be = st.backend
         parent_label = PARENT_LABEL()
+        selected_rows = [backend.export_row(self.records[i], parent_label)
+                         for i in sorted(self.marked)] if marked_only else None
 
-        def done(path_):
-            if not path_:
-                return
+        def export_to(path_, overwrite=False):
             if marked_only:
-                rows = [backend.export_row(self.records[i], parent_label)
-                        for i in sorted(self.marked)]
                 try:
-                    count = self._write_csv(path_, rows)
+                    count = self._write_csv(path_, selected_rows, overwrite)
                 except OSError as e:
                     self.show_error(str(e))
                     return
@@ -717,7 +739,7 @@ class App:
             def work():
                 recs = be.iter_zone_records(zone)
                 rows = [backend.export_row(r, parent_label) for r in recs]
-                return self._write_csv(path_, rows)
+                return self._write_csv(path_, rows, overwrite)
 
             self.run_async(
                 work,
@@ -725,11 +747,24 @@ class App:
                     _("title.export"), _("msg.export_ok") % (count, path_)),
                 _("status.exporting"))
 
+        def done(path_):
+            if not path_:
+                return
+            path_ = os.path.expanduser(path_)
+            if os.path.lexists(path_):
+                self.open_dialog(dlg.ConfirmDialog(
+                    self, _("title.export"),
+                    _("msg.export_overwrite") % path_,
+                    lambda ok: export_to(path_, overwrite=True) if ok else None))
+            else:
+                export_to(path_)
+
         self.open_dialog(dlg.ExportDialog(self, default, done))
 
     @staticmethod
-    def _write_csv(path, rows):
-        with open(path, "w", encoding="utf-8-sig", newline="") as f:
+    def _write_csv(path, rows, overwrite=False):
+        # Если файл появился после диалога, не перезаписываем без согласия.
+        with open(path, "w" if overwrite else "x", encoding="utf-8-sig", newline="") as f:
             w = csv.writer(f, delimiter="\t", lineterminator="\n")
             w.writerow([_("col.name"), _("col.type"), _("col.data")])
             for row in rows:
@@ -826,6 +861,8 @@ class App:
 
     def _dispatch(self, action_id):
         """Единая точка действий F-клавиш (общая для клавиатуры и мыши)."""
+        if self.busy and action_id != "f10":
+            return
         in_left = self.columns.focus_position == 0
         if action_id == "f2":
             self.action_connect()
@@ -864,7 +901,8 @@ class App:
         if key == "tab":
             self.columns.focus_position = 1 if in_left else 0
         elif key == "enter":
-            self.on_tree_enter() if in_left else self.action_edit_record()
+            if not self.busy:
+                self.on_tree_enter() if in_left else self.action_edit_record()
         elif key in ("insert", " "):
             self._dispatch("ins")
         elif key in ("f2", "f4", "f5", "f6", "f7", "f8", "f9", "f10"):

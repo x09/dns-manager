@@ -31,7 +31,7 @@ class Dialog(urwid.WidgetWrap):
     """
 
     def __init__(self, app, title, body_rows, buttons=None, on_close=None,
-                 width=60):
+                 width=60, default_cancel=False):
         self.app = app
         self.on_close = on_close or (lambda v: None)
         if buttons is None:
@@ -51,8 +51,11 @@ class Dialog(urwid.WidgetWrap):
         super().__init__(urwid.AttrMap(frame, A_DLG))
         self.width = width
         self.height = min(len(rows) + 4, 30)
+        if default_cancel:
+            self.listbox.body.set_focus(len(rows) - 1)
+            rows[-1].focus_position = len(btn_row)
 
-    def _pressed(self, _btn, value):
+    def _pressed(self, _btn, value=None):
         self.close(value)
 
     def close(self, value):
@@ -89,7 +92,7 @@ class ConfirmDialog(Dialog):
         super().__init__(app, title, rows,
                          buttons=[(_("btn.ok"), True),
                                   (_("btn.cancel"), None)],
-                         on_close=on_close, width=64)
+                         on_close=on_close, width=64, default_cancel=True)
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -320,7 +323,8 @@ class RecordEditDialog(Dialog):
     def _result(self, ok):
         if not ok:
             return None
-        vals = {k: e.edit_text.strip() for k, e in self._edits.items()}
+        vals = {k: e.edit_text if k == "text" else e.edit_text.strip()
+                for k, e in self._edits.items()}
         if self.record:
             name = self.record["name"]
             vals.pop("name", None)
@@ -357,7 +361,7 @@ class DeleteConfirmDialog(Dialog):
                                     _("dlg.delete.skipped") % skipped)))
         rows.append(urwid.Text(("hint", _("dlg.delete.irreversible"))))
         super().__init__(app, _("title.delete_record"), rows,
-                         on_close=on_close, width=76)
+                         on_close=on_close, width=76, default_cancel=True)
 
 
 class ExportDialog(Dialog):
